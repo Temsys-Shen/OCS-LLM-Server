@@ -1,11 +1,21 @@
 import OpenAI from "openai";
+import { ChatOpenAI } from "@langchain/openai";
 import { normalizeQuestionType } from "./question-types.js";
 
-export function buildPrompt({ title, options, type }) {
+export function buildPrompt({ title, options, type, searchContext }) {
   const lines = [`题目：${title}`];
 
   if (options) {
     lines.push("", `选项：\n${options}`);
+  }
+
+  if (searchContext) {
+    lines.push(
+      "",
+      `搜索证据：\n${searchContext}`,
+      "",
+      "请优先根据搜索证据判断答案；如果搜索证据不足，再结合题目本身判断。"
+    );
   }
 
   if (type === "single") {
@@ -71,6 +81,17 @@ export function createOpenAIClient({ apiKey, baseURL }) {
   });
 }
 
+export function createLangChainModel({ apiKey, baseURL, model }) {
+  return new ChatOpenAI({
+    apiKey,
+    model,
+    temperature: 0,
+    configuration: {
+      baseURL
+    }
+  });
+}
+
 function summarizeAnswer(rawAnswer) {
   const singleLine = rawAnswer.replace(/\s+/g, " ").trim();
   return singleLine.slice(0, 80);
@@ -81,13 +102,15 @@ export async function answerQuestion({
   model,
   title,
   options,
-  type
+  type,
+  searchContext
 }) {
   const normalizedType = normalizeQuestionType(type);
   const prompt = buildPrompt({
     title,
     options,
-    type: normalizedType
+    type: normalizedType,
+    searchContext
   });
 
   const completion = await client.chat.completions.create({

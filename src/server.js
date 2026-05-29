@@ -3,7 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { ensureEnvFile } from "./bootstrap/init-env.js";
-import { answerQuestion, createOpenAIClient } from "./llm.js";
+import {
+  answerQuestion,
+  createLangChainModel,
+  createOpenAIClient
+} from "./llm.js";
 import { validateEnv } from "./env.js";
 import { createHttpLogger, logger, summarizeText } from "./logger.js";
 import { printStartupSummary } from "./ocs-config.js";
@@ -11,8 +15,10 @@ import {
   formatSearchRequestError,
   searchRequestSchema
 } from "./request-schema.js";
+import { createSearchAgent } from "./search-agent.js";
+import { createSearchTool } from "./search-tools.js";
 
-function createApp({ client, model }) {
+function createApp({ client, model, searchAgent }) {
   const app = express();
   app.set("trust proxy", true);
   app.use(createHttpLogger());
@@ -86,12 +92,50 @@ function createApp({ client, model }) {
         "received search request"
       );
 
+      let searchContext;
+
+      if (searchAgent) {
+        try {
+          const searchResult = await searchAgent.search({
+            title,
+            options
+          });
+
+          searchContext = searchResult.searchContext;
+
+          req.log.info(
+            {
+              ip: req.ip,
+              type: typeLabel,
+              provider: searchResult.provider,
+              rounds: searchResult.rounds.length,
+              resultCount: searchResult.results.length,
+              queries: searchResult.rounds.map((round) => round.query)
+            },
+            "search_agent_completed"
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "未知错误";
+
+          req.log.warn(
+            {
+              ip: req.ip,
+              type: typeLabel,
+              title: summarizeText(title),
+              error: summarizeText(message, 160)
+            },
+            "search_failed_fallback_to_llm"
+          );
+        }
+      }
+
       const result = await answerQuestion({
         client,
         model,
         title,
         options,
-        type
+        type,
+        searchContext
       });
       const duration = Date.now() - startedAt;
 
@@ -171,7 +215,21 @@ async function main() {
     apiKey: env.OPENAI_API_KEY,
     baseURL: env.OPENAI_BASE_URL
   });
-  const app = createApp({ client, model: env.OPENAI_MODEL });
+  const searchModel = createLangChainModel({
+    apiKey: env.OPENAI_API_KEY,
+    baseURL: env.OPENAI_BASE_URL,
+    model: env.OPENAI_MODEL
+  });
+  const searchTool = createSearchTool({
+    provider: env.SEARCH_PROVIDER,
+    exaApiKey: env.EXA_API_KEY,
+    baiduSearchApiKey: env.BAIDU_SEARCH_API_KEY
+  });
+  const searchAgent = createSearchAgent({
+    model: searchModel,
+    searchTool
+  });
+  const app = createApp({ client, model: env.OPENAI_MODEL, searchAgent });
 
   activeServer = app.listen(env.PORT, env.HOST, () => {
     printStartupSummary({

@@ -78,17 +78,40 @@ test("POST /search should reject missing title", async () => {
 });
 
 test("POST /search should return model answer", async () => {
+  let prompt = "";
   const client = {
     chat: {
       completions: {
-        create: async () => ({
-          choices: [{ message: { content: "A#C" } }]
-        })
+        create: async (request) => {
+          prompt = request.messages[1].content;
+
+          return {
+            choices: [{ message: { content: "A#C" } }]
+          };
+        }
       }
     }
   };
+  const searchAgent = {
+    async search() {
+      return {
+        provider: "exa",
+        rounds: [{ query: "测试题", results: [] }],
+        results: [
+          {
+            title: "测试资料",
+            url: "",
+            snippet: "答案是A和C",
+            content: "",
+            provider: "exa"
+          }
+        ],
+        searchContext: "标题：测试资料\n摘要：答案是A和C"
+      };
+    }
+  };
 
-  const app = createApp({ client, model: "test-model" });
+  const app = createApp({ client, model: "test-model", searchAgent });
 
   await withServer(app, async (baseUrl) => {
     const response = await fetch(`${baseUrl}/search`, {
@@ -109,6 +132,49 @@ test("POST /search should return model answer", async () => {
       code: 1,
       question: "测试题",
       answer: "A#C"
+    });
+    assert.match(prompt, /搜索证据/);
+    assert.match(prompt, /答案是A和C/);
+  });
+});
+
+test("POST /search should fallback to llm when search agent fails", async () => {
+  const client = {
+    chat: {
+      completions: {
+        create: async () => ({
+          choices: [{ message: { content: "B" } }]
+        })
+      }
+    }
+  };
+  const searchAgent = {
+    async search() {
+      throw new Error("搜索服务不可用");
+    }
+  };
+
+  const app = createApp({ client, model: "test-model", searchAgent });
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/search`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        title: "测试题",
+        options: "A.甲\nB.乙",
+        type: "single"
+      })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, {
+      code: 1,
+      question: "测试题",
+      answer: "B"
     });
   });
 });

@@ -27,10 +27,80 @@ const requiredFields = [
   }
 ];
 
+const searchProviderChoices = [
+  {
+    title: "DuckDuckGo",
+    value: "duckduckgo",
+    description: "无需API Key，默认通过MCP服务搜索。"
+  },
+  {
+    title: "Exa",
+    value: "exa",
+    description: "需要EXA_API_KEY。"
+  },
+  {
+    title: "百度",
+    value: "baidu",
+    description: "需要BAIDU_SEARCH_API_KEY。"
+  }
+];
+
 const defaultFields = {
   HOST: "0.0.0.0",
-  PORT: "5050"
+  PORT: "5050",
+  SEARCH_PROVIDER: "duckduckgo"
 };
+
+const managedEnvKeys = [
+  "HOST",
+  "PORT",
+  "OPENAI_BASE_URL",
+  "OPENAI_API_KEY",
+  "OPENAI_MODEL",
+  "SEARCH_PROVIDER",
+  "EXA_API_KEY",
+  "BAIDU_SEARCH_API_KEY"
+];
+
+function getRuntimeEnvOverrides() {
+  return Object.fromEntries(
+    managedEnvKeys
+      .filter((key) => typeof process.env[key] === "string" && process.env[key].trim() !== "")
+      .map((key) => [key, process.env[key].trim()])
+  );
+}
+
+export function resolveSearchBootstrap({ currentEnv, runtimeEnv }) {
+  const shouldAskSearchProvider =
+    !("SEARCH_PROVIDER" in currentEnv) && !("SEARCH_PROVIDER" in runtimeEnv);
+  const provider =
+    runtimeEnv.SEARCH_PROVIDER ||
+    currentEnv.SEARCH_PROVIDER ||
+    defaultFields.SEARCH_PROVIDER;
+  const providerKeyFields = {
+    exa: {
+      key: "EXA_API_KEY",
+      message: "请输入Exa API Key"
+    },
+    baidu: {
+      key: "BAIDU_SEARCH_API_KEY",
+      message: "请输入百度搜索API Key"
+    }
+  };
+  const providerKeyField = providerKeyFields[provider];
+  const shouldAskProviderKey =
+    Boolean(providerKeyField) &&
+    !(providerKeyField.key in runtimeEnv) &&
+    (typeof currentEnv[providerKeyField.key] !== "string" ||
+      currentEnv[providerKeyField.key].trim() === "");
+
+  return {
+    provider,
+    providerKeyField,
+    shouldAskSearchProvider,
+    shouldAskProviderKey
+  };
+}
 
 async function readEnvFile() {
   try {
@@ -53,9 +123,11 @@ function stringifyEnv(envObject) {
 
 export async function ensureEnvFile() {
   const currentEnv = await readEnvFile();
+  const runtimeEnv = getRuntimeEnvOverrides();
   const mergedEnv = {
     ...defaultFields,
-    ...currentEnv
+    ...currentEnv,
+    ...runtimeEnv
   };
 
   const missingFields = requiredFields.filter(({ key }) => {
@@ -90,7 +162,71 @@ export async function ensureEnvFile() {
 
     await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
     console.log(`已写入配置文件: ${envPath}`);
-  } else if (!("HOST" in currentEnv) || !("PORT" in currentEnv)) {
+  }
+
+  let searchBootstrap = resolveSearchBootstrap({
+    currentEnv,
+    runtimeEnv
+  });
+
+  if (searchBootstrap.shouldAskSearchProvider) {
+    const answer = await prompts(
+      {
+        type: "select",
+        name: "SEARCH_PROVIDER",
+        message: "请选择搜索提供商",
+        choices: searchProviderChoices,
+        initial: 0
+      },
+      {
+        onCancel: () => {
+          throw new Error("初始化已取消，服务未启动。");
+        }
+      }
+    );
+
+    mergedEnv.SEARCH_PROVIDER = answer.SEARCH_PROVIDER;
+    await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
+    console.log(`已写入配置文件: ${envPath}`);
+    searchBootstrap = resolveSearchBootstrap({
+      currentEnv: mergedEnv,
+      runtimeEnv
+    });
+  }
+
+  const providerKeyField = searchBootstrap.providerKeyField;
+
+  if (searchBootstrap.shouldAskProviderKey) {
+    const answer = await prompts(
+      {
+        type: "text",
+        name: providerKeyField.key,
+        message: providerKeyField.message,
+        validate: (input) => {
+          if (typeof input !== "string" || input.trim() === "") {
+            return `${providerKeyField.key}不能为空`;
+          }
+
+          return true;
+        }
+      },
+      {
+        onCancel: () => {
+          throw new Error("初始化已取消，服务未启动。");
+        }
+      }
+    );
+
+    mergedEnv[providerKeyField.key] = answer[providerKeyField.key].trim();
+    await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
+    console.log(`已写入配置文件: ${envPath}`);
+  }
+
+  if (
+    (!("HOST" in currentEnv) && !("HOST" in runtimeEnv)) ||
+    (!("PORT" in currentEnv) && !("PORT" in runtimeEnv)) ||
+    (!("SEARCH_PROVIDER" in currentEnv) && !("SEARCH_PROVIDER" in runtimeEnv))
+  ) {
     await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
   }
 

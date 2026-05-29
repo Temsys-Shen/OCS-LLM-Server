@@ -8,6 +8,7 @@
 
 - 基于Node.js运行
 - 首次启动自动询问 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL`
+- 首次启动自动选择搜索提供商，支持 `duckduckgo`、`exa`、`baidu`
 - 自动写入 `.env`
 - 提供 `/health`和 `/search`接口
 - 启动时自动输出可直接粘贴到OCS的题库配置
@@ -54,6 +55,10 @@ npm start
 - `OPENAI_BASE_URL`
 - `OPENAI_API_KEY`
 - `OPENAI_MODEL`
+- `SEARCH_PROVIDER`
+- 如果选择 `exa`，会继续询问 `EXA_API_KEY`
+- 如果选择 `baidu`，会继续询问 `BAIDU_SEARCH_API_KEY`
+- 如果选择 `duckduckgo`，不需要输入搜索API Key
 
 填写完成后会自动写入 `.env`。
 
@@ -76,6 +81,9 @@ PORT=5050
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=your-api-key
 OPENAI_MODEL=gpt-4o-mini
+SEARCH_PROVIDER=duckduckgo
+EXA_API_KEY=
+BAIDU_SEARCH_API_KEY=
 ```
 
 - `HOST`
@@ -89,6 +97,53 @@ OPENAI_MODEL=gpt-4o-mini
   - 你的接口密钥
 - `OPENAI_MODEL`
   - 你的模型名称
+- `SEARCH_PROVIDER`
+  - 搜索提供商，可选 `duckduckgo`、`exa`、`baidu`
+  - 默认是 `duckduckgo`
+- `EXA_API_KEY`
+  - 选择 `SEARCH_PROVIDER=exa`时必填
+- `BAIDU_SEARCH_API_KEY`
+  - 选择 `SEARCH_PROVIDER=baidu`时必填
+
+## 搜索Agent
+
+服务会先让搜索Agent生成短查询，再调用配置的搜索提供商，最后把搜索证据交给模型答题。
+
+当前搜索策略：
+
+- 每道题最多搜索2轮
+- 第1轮根据题干和选项生成查询
+- 如果第1轮没有有效结果，会生成第2轮查询
+- 搜索成功时，模型会优先根据搜索证据答题
+- 搜索失败时，服务会继续用纯LLM答题，并在日志中输出 `search_failed_fallback_to_llm`
+
+### DuckDuckGo
+
+`duckduckgo`不需要API Key。服务默认通过MCP启动搜索工具：
+
+```text
+uvx duckduckgo-mcp-server
+```
+
+因此本机需要能执行 `uvx`。
+
+### Exa
+
+`exa`通过 `https://api.exa.ai/search`搜索，需要配置：
+
+```env
+SEARCH_PROVIDER=exa
+EXA_API_KEY=your-exa-api-key
+```
+
+### 百度
+
+`baidu`通过千帆百度搜索接口搜索，需要配置：
+
+```env
+SEARCH_PROVIDER=baidu
+BAIDU_SEARCH_API_KEY=your-baidu-search-api-key
+```
 
 ## 启动成功后的表现
 
@@ -301,6 +356,9 @@ npm test
 
 - 提示词构造
 - 答案格式校验
+- 搜索Agent查询和证据格式
+- 搜索失败后纯LLM兜底
+- 搜索提供商环境变量校验
 - `GET /health`
 - `POST /search`缺少 `title`时报错
 - `POST /search`正常返回答案
