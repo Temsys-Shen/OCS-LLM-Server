@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { questionTypes } from "./question-types.js";
+import { questionTypes } from "./question-types.ts";
 
-function trimString(value) {
+function trimString(value: unknown): unknown {
   return typeof value === "string" ? value.trim() : value;
 }
 
-function trimOptionalString(value) {
+function trimOptionalString(value: unknown): string | undefined {
   if (typeof value !== "string") {
-    return value;
+    return undefined;
   }
 
   const trimmed = value.trim();
@@ -23,9 +23,11 @@ const optionsSchema = z.preprocess(trimOptionalString, z.string().optional());
 
 const typeSchema = z.preprocess(
   trimOptionalString,
-  z.enum(questionTypes, {
-    error: () => `不支持的题型，必须是${questionTypes.join("、")}之一。`
-  }).optional()
+  z
+    .enum(questionTypes, {
+      error: () => `不支持的题型，必须是${questionTypes.join("、")}之一。`
+    })
+    .optional()
 );
 
 export const searchRequestSchema = z.object({
@@ -34,7 +36,7 @@ export const searchRequestSchema = z.object({
   type: typeSchema
 });
 
-export function formatSearchRequestError(error) {
+export function formatSearchRequestError(error: z.ZodError): string {
   const issue = error.issues[0];
 
   if (!issue) {
@@ -55,3 +57,5 @@ export function formatSearchRequestError(error) {
 
   return issue.message || "请求参数不合法。";
 }
+
+export type SearchRequest = z.infer<typeof searchRequestSchema>;

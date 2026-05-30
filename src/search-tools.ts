@@ -1,31 +1,49 @@
 import { MultiServerMCPClient } from "@langchain/mcp-adapters";
+import type { SearchProvider, SearchResult, SearchTool } from "./types.ts";
 
 const defaultResultLimit = 5;
 
-function assertOkResponse(response, provider) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function assertOkResponse(response: Response, provider: string): void {
   if (!response.ok) {
     throw new Error(`${provider}搜索请求失败: HTTP ${response.status}`);
   }
 }
 
-function normalizeText(value) {
+function normalizeTextPart(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+
+  if (isRecord(value) && typeof value["text"] === "string") {
+    return value["text"];
+  }
+
+  return "";
+}
+
+function normalizeText(value: unknown): string {
   if (Array.isArray(value)) {
-    return value.filter(Boolean).join(" ");
+    return value.map(normalizeTextPart).filter(Boolean).join(" ");
   }
 
   return typeof value === "string" ? value : "";
 }
 
-function normalizeSearchResult(rawResult, provider) {
-  const title = normalizeText(rawResult.title || rawResult.name);
-  const url = normalizeText(rawResult.url || rawResult.link);
+function normalizeSearchResult(
+  rawResult: unknown,
+  provider: SearchProvider
+): SearchResult {
+  const raw = isRecord(rawResult) ? rawResult : {};
+  const title = normalizeText(raw["title"] ?? raw["name"]);
+  const url = normalizeText(raw["url"] ?? raw["link"]);
   const snippet = normalizeText(
-    rawResult.snippet ||
-      rawResult.summary ||
-      rawResult.description ||
-      rawResult.highlights
+    raw["snippet"] ?? raw["summary"] ?? raw["description"] ?? raw["highlights"]
   );
-  const content = normalizeText(rawResult.content || rawResult.text);
+  const content = normalizeText(raw["content"] ?? raw["text"]);
 
   return {
     title,
@@ -36,7 +54,10 @@ function normalizeSearchResult(rawResult, provider) {
   };
 }
 
-function compactResults(results, limit = defaultResultLimit) {
+function compactResults(
+  results: SearchResult[],
+  limit = defaultResultLimit
+): SearchResult[] {
   return results
     .map((result) => ({
       title: result.title.trim(),
@@ -49,15 +70,32 @@ function compactResults(results, limit = defaultResultLimit) {
     .slice(0, limit);
 }
 
-function extractArray(body, provider) {
+function getArrayAtPath(
+  value: unknown,
+  path: string[]
+): unknown[] | undefined {
+  let current: unknown = value;
+
+  for (const segment of path) {
+    if (!isRecord(current)) {
+      return undefined;
+    }
+
+    current = current[segment];
+  }
+
+  return Array.isArray(current) ? current : undefined;
+}
+
+function extractArray(body: unknown, provider: string): unknown[] {
   const candidates = [
-    body?.results,
-    body?.data?.results,
-    body?.data?.webPages?.value,
-    body?.webPages?.value
+    getArrayAtPath(body, ["results"]),
+    getArrayAtPath(body, ["data", "results"]),
+    getArrayAtPath(body, ["data", "webPages", "value"]),
+    getArrayAtPath(body, ["webPages", "value"])
   ];
 
-  const results = candidates.find(Array.isArray);
+  const results = candidates.find((candidate) => Array.isArray(candidate));
 
   if (!results) {
     throw new Error(`${provider}搜索响应缺少results数组`);
@@ -66,10 +104,16 @@ function extractArray(body, provider) {
   return results;
 }
 
-export function createExaSearchTool({ apiKey, fetchImpl = fetch }) {
+export function createExaSearchTool({
+  apiKey,
+  fetchImpl = fetch
+}: {
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+}): SearchTool {
   return {
     provider: "exa",
-    async search(query) {
+    async search(query: string) {
       const response = await fetchImpl("https://api.exa.ai/search", {
         method: "POST",
         headers: {
@@ -87,16 +131,18 @@ export function createExaSearchTool({ apiKey, fetchImpl = fetch }) {
       });
 
       assertOkResponse(response, "Exa");
-      const body = await response.json();
+      const body: unknown = await response.json();
       const rawResults = extractArray(body, "Exa");
 
       return compactResults(
         rawResults.map((result) =>
           normalizeSearchResult(
             {
-              ...result,
-              snippet: result.highlights || result.summary,
-              content: result.text
+              ...(isRecord(result) ? result : {}),
+              snippet: isRecord(result)
+                ? result["highlights"] ?? result["summary"]
+                : undefined,
+              content: isRecord(result) ? result["text"] : undefined
             },
             "exa"
           )
@@ -106,10 +152,16 @@ export function createExaSearchTool({ apiKey, fetchImpl = fetch }) {
   };
 }
 
-export function createBaiduSearchTool({ apiKey, fetchImpl = fetch }) {
+export function createBaiduSearchTool({
+  apiKey,
+  fetchImpl = fetch
+}: {
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+}): SearchTool {
   return {
     provider: "baidu",
-    async search(query) {
+    async search(query: string) {
       const response = await fetchImpl(
         "https://qianfan.baidubce.com/v2/ai_search/web_search",
         {
@@ -125,7 +177,7 @@ export function createBaiduSearchTool({ apiKey, fetchImpl = fetch }) {
       );
 
       assertOkResponse(response, "百度");
-      const body = await response.json();
+      const body: unknown = await response.json();
       const rawResults = extractArray(body, "百度");
 
       return compactResults(
@@ -135,29 +187,31 @@ export function createBaiduSearchTool({ apiKey, fetchImpl = fetch }) {
   };
 }
 
-function getMcpResultText(rawResult) {
+function getMcpResultText(rawResult: unknown): string {
   if (typeof rawResult === "string") {
     return rawResult;
   }
 
-  if (Array.isArray(rawResult?.content)) {
-    return rawResult.content
-      .map((item) => item.text)
+  if (isRecord(rawResult) && Array.isArray(rawResult["content"])) {
+    return rawResult["content"]
+      .map(normalizeTextPart)
       .filter(Boolean)
       .join("\n");
   }
 
-  if (typeof rawResult?.content === "string") {
-    return rawResult.content;
+  if (isRecord(rawResult) && typeof rawResult["content"] === "string") {
+    return rawResult["content"];
   }
 
   return JSON.stringify(rawResult);
 }
 
-function parseDuckDuckGoTextResults(text) {
-  const matches = [...text.matchAll(
-    /\n?(\d+)\.\s+(.+?)\n\s+URL:\s+(.+?)\n\s+Summary:\s+([\s\S]*?)(?=\n\n\d+\.|\s*$)/g
-  )];
+function parseDuckDuckGoTextResults(text: string): SearchResult[] {
+  const matches = [
+    ...text.matchAll(
+      /\n?(\d+)\.\s+(.+?)\n\s+URL:\s+(.+?)\n\s+Summary:\s+([\s\S]*?)(?=\n\n\d+\.|\s*$)/g
+    )
+  ];
 
   return matches.map((match) => {
     const [, , title, url, snippet] = match;
@@ -173,13 +227,13 @@ function parseDuckDuckGoTextResults(text) {
   });
 }
 
-function parseDuckDuckGoMcpResults(rawResult) {
+function parseDuckDuckGoMcpResults(rawResult: unknown): SearchResult[] {
   const text = getMcpResultText(rawResult);
 
   try {
-    const parsed = JSON.parse(text);
-    if (typeof parsed.text === "string") {
-      const parsedTextResults = parseDuckDuckGoTextResults(parsed.text);
+    const parsed: unknown = JSON.parse(text);
+    if (isRecord(parsed) && typeof parsed["text"] === "string") {
+      const parsedTextResults = parseDuckDuckGoTextResults(parsed["text"]);
 
       if (parsedTextResults.length > 0) {
         return compactResults(parsedTextResults);
@@ -210,11 +264,16 @@ function parseDuckDuckGoMcpResults(rawResult) {
   }
 }
 
-export function createDuckDuckGoMcpSearchTool() {
-  let client;
-  let searchTool;
+type McpSearchTool = {
+  name: string;
+  invoke(input: { query: string }): Promise<unknown>;
+};
 
-  async function getSearchTool() {
+export function createDuckDuckGoMcpSearchTool(): SearchTool {
+  let client: MultiServerMCPClient | undefined;
+  let searchTool: McpSearchTool | undefined;
+
+  async function getSearchTool(): Promise<McpSearchTool> {
     if (searchTool) {
       return searchTool;
     }
@@ -233,7 +292,7 @@ export function createDuckDuckGoMcpSearchTool() {
       }
     });
 
-    const tools = await client.getTools();
+    const tools = (await client.getTools()) as McpSearchTool[];
     searchTool =
       tools.find((tool) => tool.name === "search") ||
       tools.find((tool) => tool.name.includes("search"));
@@ -247,7 +306,7 @@ export function createDuckDuckGoMcpSearchTool() {
 
   return {
     provider: "duckduckgo",
-    async search(query) {
+    async search(query: string) {
       const tool = await getSearchTool();
       const rawResult = await tool.invoke({ query });
       return parseDuckDuckGoMcpResults(rawResult);
@@ -260,7 +319,11 @@ export function createDuckDuckGoMcpSearchTool() {
   };
 }
 
-export function createSearchTool(config) {
+export function createSearchTool(config: {
+  provider: SearchProvider;
+  exaApiKey: string;
+  baiduSearchApiKey: string;
+}): SearchTool {
   if (config.provider === "exa") {
     return createExaSearchTool({
       apiKey: config.exaApiKey

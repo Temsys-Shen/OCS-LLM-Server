@@ -1,8 +1,25 @@
 import OpenAI from "openai";
 import { ChatOpenAI } from "@langchain/openai";
-import { normalizeQuestionType } from "./question-types.js";
+import { normalizeQuestionType } from "./question-types.ts";
+import type {
+  AnswerQuestionResult,
+  OpenAIClientLike,
+  OpenAIChatCompletionRequest,
+  QuestionType,
+  ValidationResult
+} from "./types.ts";
 
-export function buildPrompt({ title, options, type, searchContext }) {
+export function buildPrompt({
+  title,
+  options,
+  type,
+  searchContext
+}: {
+  title: string;
+  options: string | undefined;
+  type: QuestionType | undefined;
+  searchContext: string | undefined;
+}): string {
   const lines = [`题目：${title}`];
 
   if (options) {
@@ -21,7 +38,10 @@ export function buildPrompt({ title, options, type, searchContext }) {
   if (type === "single") {
     lines.push("", "这是一道单选题。只返回一个大写选项字母，例如A。不要输出解释。");
   } else if (type === "multiple") {
-    lines.push("", "这是一道多选题。只返回所有正确选项字母，并使用#分隔，例如A#C#D。不要输出解释。");
+    lines.push(
+      "",
+      "这是一道多选题。只返回所有正确选项字母，并使用#分隔，例如A#C#D。不要输出解释。"
+    );
   } else if (type === "judgement") {
     lines.push("", '这是一道判断题。只返回“正确”或“错误”。不要输出解释。');
   } else if (type === "completion") {
@@ -33,7 +53,10 @@ export function buildPrompt({ title, options, type, searchContext }) {
   return lines.join("\n");
 }
 
-export function validateAnswer(answer, type) {
+export function validateAnswer(
+  answer: string,
+  type?: QuestionType
+): ValidationResult {
   const trimmed = answer.trim();
 
   if (trimmed.length === 0) {
@@ -68,20 +91,34 @@ export function validateAnswer(answer, type) {
   }
 
   if (type === "completion") {
-    return { ok: true };
+    return { ok: true, reason: undefined };
   }
 
-  return { ok: true };
+  return { ok: true, reason: undefined };
 }
 
-export function createOpenAIClient({ apiKey, baseURL }) {
+export function createOpenAIClient({
+  apiKey,
+  baseURL
+}: {
+  apiKey: string;
+  baseURL: string;
+}): OpenAI {
   return new OpenAI({
     apiKey,
     baseURL
   });
 }
 
-export function createLangChainModel({ apiKey, baseURL, model }) {
+export function createLangChainModel({
+  apiKey,
+  baseURL,
+  model
+}: {
+  apiKey: string;
+  baseURL: string;
+  model: string;
+}): ChatOpenAI {
   return new ChatOpenAI({
     apiKey,
     model,
@@ -92,7 +129,7 @@ export function createLangChainModel({ apiKey, baseURL, model }) {
   });
 }
 
-function summarizeAnswer(rawAnswer) {
+function summarizeAnswer(rawAnswer: string): string {
   const singleLine = rawAnswer.replace(/\s+/g, " ").trim();
   return singleLine.slice(0, 80);
 }
@@ -104,7 +141,14 @@ export async function answerQuestion({
   options,
   type,
   searchContext
-}) {
+}: {
+  client: OpenAIClientLike;
+  model: string;
+  title: string;
+  options: string | undefined;
+  type: QuestionType | undefined;
+  searchContext: string | undefined;
+}): Promise<AnswerQuestionResult> {
   const normalizedType = normalizeQuestionType(type);
   const prompt = buildPrompt({
     title,
@@ -113,7 +157,7 @@ export async function answerQuestion({
     searchContext
   });
 
-  const completion = await client.chat.completions.create({
+  const request: OpenAIChatCompletionRequest = {
     model,
     temperature: 0,
     messages: [
@@ -126,8 +170,9 @@ export async function answerQuestion({
         content: prompt
       }
     ]
-  });
+  };
 
+  const completion = await client.chat.completions.create(request);
   const answer = completion.choices[0]?.message?.content?.trim() ?? "";
   const validation = validateAnswer(answer, normalizedType);
 

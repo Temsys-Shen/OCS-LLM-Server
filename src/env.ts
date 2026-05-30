@@ -1,16 +1,23 @@
 import { cleanEnv, makeValidator, port, str, url } from "envalid";
+import type { AppEnv, SearchProvider } from "./types.ts";
 
-function throwOnEnvError({ errors }) {
-  const messages = Object.entries(errors).map(([key, error]) => `${key}: ${error.message}`);
+function throwOnEnvError({
+  errors
+}: {
+  errors: Record<string, { message: string }>;
+}): void {
+  const messages = Object.entries(errors).map(([key, error]) => {
+    return `${key}: ${error.message}`;
+  });
 
   if (messages.length > 0) {
     throw new Error(`环境变量校验失败: ${messages.join("; ")}`);
   }
 }
 
-export function validateEnv(environment) {
-  const searchProvider = makeValidator((value) => {
-    if (["exa", "baidu", "duckduckgo"].includes(value)) {
+export function validateEnv(environment: NodeJS.ProcessEnv): AppEnv {
+  const searchProvider = makeValidator<SearchProvider>((value) => {
+    if (value === "exa" || value === "baidu" || value === "duckduckgo") {
       return value;
     }
 
@@ -39,8 +46,19 @@ export function validateEnv(environment) {
   }
 
   if (env.SEARCH_PROVIDER === "baidu" && env.BAIDU_SEARCH_API_KEY.trim() === "") {
-    throw new Error("环境变量校验失败: BAIDU_SEARCH_API_KEY: SEARCH_PROVIDER=baidu时不能为空");
+    throw new Error(
+      "环境变量校验失败: BAIDU_SEARCH_API_KEY: SEARCH_PROVIDER=baidu时不能为空"
+    );
   }
 
-  return env;
+  return {
+    HOST: env.HOST,
+    PORT: env.PORT,
+    OPENAI_BASE_URL: env.OPENAI_BASE_URL,
+    OPENAI_API_KEY: env.OPENAI_API_KEY,
+    OPENAI_MODEL: env.OPENAI_MODEL,
+    SEARCH_PROVIDER: env.SEARCH_PROVIDER,
+    EXA_API_KEY: env.EXA_API_KEY,
+    BAIDU_SEARCH_API_KEY: env.BAIDU_SEARCH_API_KEY
+  };
 }

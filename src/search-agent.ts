@@ -1,26 +1,54 @@
-import { createAgent, tool } from "langchain";
-import { z } from "zod";
+import type {
+  PlannerModelLike,
+  SearchContextResult,
+  SearchResult,
+  SearchTool
+} from "./types.ts";
 
 const maxQueryLength = 72;
 
-function getMessageText(message) {
-  const content = message?.content;
-
-  if (typeof content === "string") {
-    return content;
+function getMessageText(message: unknown): string {
+  if (typeof message === "string") {
+    return message;
   }
 
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => part.text)
+  if (Array.isArray(message)) {
+    return message
+      .map((part) => {
+        if (typeof part === "string") {
+          return part;
+        }
+
+        if (typeof part === "object" && part !== null && "text" in part) {
+          const text = (part as { text?: unknown }).text;
+          return typeof text === "string" ? text : "";
+        }
+
+        return "";
+      })
       .filter(Boolean)
       .join("\n");
+  }
+
+  if (typeof message === "object" && message !== null && "content" in message) {
+    const content = (message as { content?: unknown }).content;
+
+    if (typeof content === "string") {
+      return content;
+    }
+
+    if (Array.isArray(content)) {
+      return getMessageText(content);
+    }
   }
 
   return "";
 }
 
-function normalizeQuery(query, maxLength = maxQueryLength) {
+export function normalizeQuery(
+  query: string,
+  maxLength = maxQueryLength
+): string {
   return query
     .replace(/[^\p{Letter}\p{Number}\s]/gu, " ")
     .replace(/\s+/g, " ")
@@ -29,7 +57,17 @@ function normalizeQuery(query, maxLength = maxQueryLength) {
     .trim();
 }
 
-function buildPlannerPrompt({ title, options, previousQuery, previousResults }) {
+function buildPlannerPrompt({
+  title,
+  options,
+  previousQuery,
+  previousResults
+}: {
+  title: string;
+  options: string | undefined;
+  previousQuery: string | undefined;
+  previousResults: string | undefined;
+}): string {
   const lines = [
     "请为网课题目生成一个用于搜索答案的中文短查询。",
     `题目：${title}`
@@ -55,7 +93,7 @@ function buildPlannerPrompt({ title, options, previousQuery, previousResults }) 
   return lines.join("\n");
 }
 
-function formatResultsForPrompt(results) {
+export function formatResultsForPrompt(results: SearchResult[]): string {
   return results
     .map((result, index) => {
       const lines = [
@@ -77,11 +115,23 @@ function formatResultsForPrompt(results) {
     .join("\n\n");
 }
 
-function hasUsableResults(results) {
+function hasUsableResults(results: SearchResult[]): boolean {
   return results.some((result) => result.title || result.snippet || result.content);
 }
 
-async function planQuery({ model, title, options, previousQuery, previousResults }) {
+async function planQuery({
+  model,
+  title,
+  options,
+  previousQuery,
+  previousResults
+}: {
+  model: PlannerModelLike;
+  title: string;
+  options: string | undefined;
+  previousQuery: string | undefined;
+  previousResults: string | undefined;
+}): Promise<string> {
   const response = await model.invoke([
     {
       role: "system",
@@ -107,27 +157,21 @@ async function planQuery({ model, title, options, previousQuery, previousResults
   return query;
 }
 
-export function createSearchAgent({ model, searchTool, maxRounds = 2 }) {
-  const langChainSearchTool = tool(
-    async ({ query }) => searchTool.search(query),
-    {
-      name: `${searchTool.provider}_search`,
-      description: "Search web pages for answering OCS course questions.",
-      schema: z.object({
-        query: z.string().min(1)
-      })
-    }
-  );
-  const agent = createAgent({
-    model,
-    tools: [langChainSearchTool]
-  });
-
+export function createSearchAgent({
+  model,
+  searchTool,
+  maxRounds = 2
+}: {
+  model: PlannerModelLike;
+  searchTool: SearchTool;
+  maxRounds?: number;
+}): {
+  search(input: { title: string; options: string | undefined }): Promise<SearchContextResult>;
+} {
   return {
-    agent,
     async search({ title, options }) {
-      const rounds = [];
-      let previousQuery;
+      const rounds: SearchContextResult["rounds"] = [];
+      let previousQuery: string | undefined;
       let previousResults = "";
 
       for (let round = 1; round <= maxRounds; round += 1) {
@@ -163,5 +207,3 @@ export function createSearchAgent({ model, searchTool, maxRounds = 2 }) {
     }
   };
 }
-
-export { formatResultsForPrompt, normalizeQuery };

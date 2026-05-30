@@ -3,13 +3,34 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import prompts from "prompts";
+import type {
+  ProviderKeyField,
+  SearchBootstrapState,
+  SearchProvider
+} from "../types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "..", "..");
 const envPath = path.join(projectRoot, ".env");
 
-const requiredFields = [
+type ManagedEnvKey =
+  | "HOST"
+  | "PORT"
+  | "OPENAI_BASE_URL"
+  | "OPENAI_API_KEY"
+  | "OPENAI_MODEL"
+  | "SEARCH_PROVIDER"
+  | "EXA_API_KEY"
+  | "BAIDU_SEARCH_API_KEY";
+
+type EnvValues = Partial<Record<ManagedEnvKey, string>>;
+
+const requiredFields: Array<{
+  key: "OPENAI_BASE_URL" | "OPENAI_API_KEY" | "OPENAI_MODEL";
+  message: string;
+  initial: string | undefined;
+}> = [
   {
     key: "OPENAI_BASE_URL",
     message: "请输入OpenAI兼容接口的Base URL",
@@ -27,7 +48,11 @@ const requiredFields = [
   }
 ];
 
-const searchProviderChoices = [
+const searchProviderChoices: Array<{
+  title: string;
+  value: SearchProvider;
+  description: string;
+}> = [
   {
     title: "DuckDuckGo",
     value: "duckduckgo",
@@ -43,15 +68,15 @@ const searchProviderChoices = [
     value: "baidu",
     description: "需要BAIDU_SEARCH_API_KEY。"
   }
-];
+] as const;
 
-const defaultFields = {
+const defaultFields: EnvValues = {
   HOST: "0.0.0.0",
   PORT: "5050",
   SEARCH_PROVIDER: "duckduckgo"
 };
 
-const managedEnvKeys = [
+const managedEnvKeys: ManagedEnvKey[] = [
   "HOST",
   "PORT",
   "OPENAI_BASE_URL",
@@ -62,22 +87,47 @@ const managedEnvKeys = [
   "BAIDU_SEARCH_API_KEY"
 ];
 
-function getRuntimeEnvOverrides() {
-  return Object.fromEntries(
-    managedEnvKeys
-      .filter((key) => typeof process.env[key] === "string" && process.env[key].trim() !== "")
-      .map((key) => [key, process.env[key].trim()])
-  );
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === "object" && error !== null && "code" in error;
 }
 
-export function resolveSearchBootstrap({ currentEnv, runtimeEnv }) {
+function getRuntimeEnvOverrides(): EnvValues {
+  return Object.fromEntries(
+    managedEnvKeys
+      .filter((key) => {
+        const value = process.env[key];
+        return typeof value === "string" && value.trim() !== "";
+      })
+      .map((key) => [key, process.env[key]!.trim()])
+  ) as EnvValues;
+}
+
+function getEnvValue(env: EnvValues, key: ManagedEnvKey): string | undefined {
+  const value = env[key];
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function resolveSearchBootstrap({
+  currentEnv,
+  runtimeEnv
+}: {
+  currentEnv: EnvValues;
+  runtimeEnv: EnvValues;
+}): SearchBootstrapState {
   const shouldAskSearchProvider =
-    !("SEARCH_PROVIDER" in currentEnv) && !("SEARCH_PROVIDER" in runtimeEnv);
-  const provider =
-    runtimeEnv.SEARCH_PROVIDER ||
-    currentEnv.SEARCH_PROVIDER ||
-    defaultFields.SEARCH_PROVIDER;
-  const providerKeyFields = {
+    !getEnvValue(currentEnv, "SEARCH_PROVIDER") &&
+    !getEnvValue(runtimeEnv, "SEARCH_PROVIDER");
+  const provider = (
+    getEnvValue(runtimeEnv, "SEARCH_PROVIDER") ??
+    getEnvValue(currentEnv, "SEARCH_PROVIDER") ??
+    "duckduckgo"
+  ) as SearchProvider;
+  const providerKeyFields: Record<"exa" | "baidu", ProviderKeyField> = {
     exa: {
       key: "EXA_API_KEY",
       message: "请输入Exa API Key"
@@ -87,12 +137,12 @@ export function resolveSearchBootstrap({ currentEnv, runtimeEnv }) {
       message: "请输入百度搜索API Key"
     }
   };
-  const providerKeyField = providerKeyFields[provider];
+  const providerKeyField =
+    provider === "duckduckgo" ? undefined : providerKeyFields[provider];
   const shouldAskProviderKey =
     Boolean(providerKeyField) &&
-    !(providerKeyField.key in runtimeEnv) &&
-    (typeof currentEnv[providerKeyField.key] !== "string" ||
-      currentEnv[providerKeyField.key].trim() === "");
+    !getEnvValue(runtimeEnv, providerKeyField?.key ?? "EXA_API_KEY") &&
+    !getEnvValue(currentEnv, providerKeyField?.key ?? "EXA_API_KEY");
 
   return {
     provider,
@@ -102,12 +152,12 @@ export function resolveSearchBootstrap({ currentEnv, runtimeEnv }) {
   };
 }
 
-async function readEnvFile() {
+async function readEnvFile(): Promise<EnvValues> {
   try {
     const raw = await fs.readFile(envPath, "utf8");
-    return dotenv.parse(raw);
+    return dotenv.parse(raw) as EnvValues;
   } catch (error) {
-    if (error.code === "ENOENT") {
+    if (isErrnoException(error) && error.code === "ENOENT") {
       return {};
     }
 
@@ -115,33 +165,45 @@ async function readEnvFile() {
   }
 }
 
-function stringifyEnv(envObject) {
+function stringifyEnv(envObject: EnvValues): string {
   return `${Object.entries(envObject)
+    .filter(([, value]) => typeof value === "string" && value.trim() !== "")
     .map(([key, value]) => `${key}=${value}`)
     .join("\n")}\n`;
 }
 
-export async function ensureEnvFile() {
+function getRequiredAnswer(
+  answers: Record<string, string | undefined>,
+  key: string
+): string {
+  const value = answers[key];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${key}不能为空`);
+  }
+
+  return value.trim();
+}
+
+export async function ensureEnvFile(): Promise<void> {
   const currentEnv = await readEnvFile();
   const runtimeEnv = getRuntimeEnvOverrides();
-  const mergedEnv = {
+  const mergedEnv: EnvValues = {
     ...defaultFields,
     ...currentEnv,
     ...runtimeEnv
   };
 
   const missingFields = requiredFields.filter(({ key }) => {
-    const value = mergedEnv[key];
-    return typeof value !== "string" || value.trim() === "";
+    return typeof mergedEnv[key] !== "string" || mergedEnv[key]!.trim() === "";
   });
 
   if (missingFields.length > 0) {
     const questions = missingFields.map(({ key, message, initial }) => ({
-      type: "text",
+      type: "text" as const,
       name: key,
       message,
       initial,
-      validate: (value) => {
+      validate: (value: string) => {
         if (typeof value !== "string" || value.trim() === "") {
           return `${key}不能为空`;
         }
@@ -150,14 +212,14 @@ export async function ensureEnvFile() {
       }
     }));
 
-    const answers = await prompts(questions, {
+    const answers = (await prompts(questions, {
       onCancel: () => {
         throw new Error("初始化已取消，服务未启动。");
       }
-    });
+    })) as Record<string, string | undefined>;
 
     for (const { key } of missingFields) {
-      mergedEnv[key] = answers[key].trim();
+      mergedEnv[key] = getRequiredAnswer(answers, key);
     }
 
     await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
@@ -170,12 +232,12 @@ export async function ensureEnvFile() {
   });
 
   if (searchBootstrap.shouldAskSearchProvider) {
-    const answer = await prompts(
+    const answer = (await prompts(
       {
-        type: "select",
+        type: "select" as const,
         name: "SEARCH_PROVIDER",
         message: "请选择搜索提供商",
-        choices: searchProviderChoices,
+        choices: [...searchProviderChoices],
         initial: 0
       },
       {
@@ -183,9 +245,9 @@ export async function ensureEnvFile() {
           throw new Error("初始化已取消，服务未启动。");
         }
       }
-    );
+    )) as Record<string, string | undefined>;
 
-    mergedEnv.SEARCH_PROVIDER = answer.SEARCH_PROVIDER;
+    mergedEnv.SEARCH_PROVIDER = getRequiredAnswer(answer, "SEARCH_PROVIDER");
     await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
     console.log(`已写入配置文件: ${envPath}`);
     searchBootstrap = resolveSearchBootstrap({
@@ -196,13 +258,13 @@ export async function ensureEnvFile() {
 
   const providerKeyField = searchBootstrap.providerKeyField;
 
-  if (searchBootstrap.shouldAskProviderKey) {
-    const answer = await prompts(
+  if (searchBootstrap.shouldAskProviderKey && providerKeyField) {
+    const answer = (await prompts(
       {
-        type: "text",
+        type: "text" as const,
         name: providerKeyField.key,
         message: providerKeyField.message,
-        validate: (input) => {
+        validate: (input: string) => {
           if (typeof input !== "string" || input.trim() === "") {
             return `${providerKeyField.key}不能为空`;
           }
@@ -215,27 +277,10 @@ export async function ensureEnvFile() {
           throw new Error("初始化已取消，服务未启动。");
         }
       }
-    );
+    )) as Record<string, string | undefined>;
 
-    mergedEnv[providerKeyField.key] = answer[providerKeyField.key].trim();
+    mergedEnv[providerKeyField.key] = getRequiredAnswer(answer, providerKeyField.key);
     await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
     console.log(`已写入配置文件: ${envPath}`);
   }
-
-  if (
-    (!("HOST" in currentEnv) && !("HOST" in runtimeEnv)) ||
-    (!("PORT" in currentEnv) && !("PORT" in runtimeEnv)) ||
-    (!("SEARCH_PROVIDER" in currentEnv) && !("SEARCH_PROVIDER" in runtimeEnv))
-  ) {
-    await fs.writeFile(envPath, stringifyEnv(mergedEnv), "utf8");
-  }
-
-  for (const [key, value] of Object.entries(mergedEnv)) {
-    process.env[key] = value;
-  }
-
-  return {
-    envPath,
-    values: mergedEnv
-  };
 }

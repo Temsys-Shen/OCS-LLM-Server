@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveSearchBootstrap } from "../src/bootstrap/init-env.js";
+import { resolveSearchBootstrap } from "../src/bootstrap/init-env.ts";
 
 test("resolveSearchBootstrap should ask provider when no config exists", () => {
   const result = resolveSearchBootstrap({
@@ -35,7 +35,7 @@ test("resolveSearchBootstrap should ask exa api key when missing", () => {
 
   assert.equal(result.shouldAskSearchProvider, false);
   assert.equal(result.shouldAskProviderKey, true);
-  assert.equal(result.providerKeyField.key, "EXA_API_KEY");
+  assert.equal(result.providerKeyField?.key, "EXA_API_KEY");
 });
 
 test("resolveSearchBootstrap should honor runtime search provider", () => {

@@ -2,23 +2,36 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
-import { ensureEnvFile } from "./bootstrap/init-env.js";
+import type { Server } from "node:http";
+import { ensureEnvFile } from "./bootstrap/init-env.ts";
 import {
   answerQuestion,
   createLangChainModel,
   createOpenAIClient
-} from "./llm.js";
-import { validateEnv } from "./env.js";
-import { createHttpLogger, logger, summarizeText } from "./logger.js";
-import { printStartupSummary } from "./ocs-config.js";
+} from "./llm.ts";
+import { validateEnv } from "./env.ts";
+import { createHttpLogger, logger, summarizeText } from "./logger.ts";
+import { printStartupSummary } from "./ocs-config.ts";
 import {
   formatSearchRequestError,
   searchRequestSchema
-} from "./request-schema.js";
-import { createSearchAgent } from "./search-agent.js";
-import { createSearchTool } from "./search-tools.js";
+} from "./request-schema.ts";
+import { createSearchAgent } from "./search-agent.ts";
+import { createSearchTool } from "./search-tools.ts";
+import type {
+  OpenAIClientLike,
+  SearchAgentLike
+} from "./types.ts";
 
-function createApp({ client, model, searchAgent }) {
+function createApp({
+  client,
+  model,
+  searchAgent
+}: {
+  client: OpenAIClientLike;
+  model: string;
+  searchAgent?: SearchAgentLike;
+}): express.Express {
   const app = express();
   app.set("trust proxy", true);
   app.use(createHttpLogger());
@@ -50,7 +63,7 @@ function createApp({ client, model, searchAgent }) {
     });
   });
 
-  async function handleSearch(req, res) {
+  async function handleSearch(req: express.Request, res: express.Response) {
     const startedAt = Date.now();
     const source = req.method === "GET" ? req.query : req.body;
     const parsedRequest = searchRequestSchema.safeParse(source);
@@ -92,7 +105,7 @@ function createApp({ client, model, searchAgent }) {
         "received search request"
       );
 
-      let searchContext;
+      let searchContext: string | undefined;
 
       if (searchAgent) {
         try {
@@ -185,10 +198,10 @@ function createApp({ client, model, searchAgent }) {
 export { createApp };
 
 const currentFilePath = fileURLToPath(import.meta.url);
-let activeServer;
+let activeServer: Server | undefined;
 
-function installShutdownHandlers(server) {
-  const shutdown = (signal) => {
+function installShutdownHandlers(server: Server): void {
+  const shutdown = (signal: string): void => {
     logger.info({ signal }, "收到停止信号，正在关闭服务");
     server.close((error) => {
       if (error) {
@@ -206,7 +219,7 @@ function installShutdownHandlers(server) {
   process.once("SIGTERM", () => shutdown("SIGTERM"));
 }
 
-async function main() {
+async function main(): Promise<void> {
   await ensureEnvFile();
   dotenv.config();
   const env = validateEnv(process.env);
@@ -249,7 +262,7 @@ async function main() {
 }
 
 if (process.argv[1] && currentFilePath === path.resolve(process.argv[1])) {
-  main().catch((error) => {
+  void main().catch((error: unknown) => {
     logger.error(
       { err: error instanceof Error ? error : new Error(String(error)) },
       "服务启动异常"

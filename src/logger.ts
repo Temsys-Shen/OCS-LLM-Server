@@ -1,7 +1,8 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
 import pino from "pino";
-import pinoHttp from "pino-http";
+import { pinoHttp } from "pino-http";
 
-export function summarizeText(text, maxLength = 120) {
+export function summarizeText(text: unknown, maxLength = 120): string {
   if (typeof text !== "string") {
     return "";
   }
@@ -14,8 +15,13 @@ export function summarizeText(text, maxLength = 120) {
   return `${normalized.slice(0, maxLength)}...`;
 }
 
+function getRequestIp(request: IncomingMessage): string {
+  const enhancedRequest = request as IncomingMessage & { ip?: string };
+  return enhancedRequest.ip ?? request.socket?.remoteAddress ?? "";
+}
+
 export const logger = pino({
-  level: process.env.LOG_LEVEL || "info"
+  level: process.env["LOG_LEVEL"] || "info"
 });
 
 export function createHttpLogger() {
@@ -23,14 +29,14 @@ export function createHttpLogger() {
     logger,
     autoLogging: false,
     serializers: {
-      req(request) {
+      req(request: IncomingMessage) {
         return {
           method: request.method,
           path: request.url,
-          ip: request.ip
+          ip: getRequestIp(request)
         };
       },
-      res(response) {
+      res(response: ServerResponse) {
         return {
           statusCode: response.statusCode
         };

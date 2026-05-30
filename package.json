@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "description": "Local OpenAI-compatible answer service for OCS.",
   "type": "module",
-  "main": "src/server.js",
+  "main": "src/server.ts",
   "scripts": {
-    "start": "node src/server.js",
-    "test": "node --test"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "start": "node src/server.ts",
+    "test": "node --test test/*.ts",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "keywords": [
     "ocs",
@@ -18,14 +20,21 @@
   "dependencies": {
     "@langchain/mcp-adapters": "^1.1.3",
     "@langchain/openai": "^1.4.7",
-    "dotenv": "^16.6.1",
+    "dotenv": "^17.4.2",
     "envalid": "^8.1.1",
     "express": "^5.1.0",
     "langchain": "^1.4.2",
-    "openai": "^6.1.0",
+    "openai": "^6.39.1",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
     "prompts": "^2.4.2",
     "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.9.1",
+    "@types/prompts": "^2.4.9",
+    "tsx": "^4.22.3",
+    "typescript": "^6.0.3"
   }
 }

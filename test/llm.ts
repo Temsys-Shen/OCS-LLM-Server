@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPrompt, validateAnswer } from "../src/llm.js";
+import { buildPrompt, validateAnswer } from "../src/llm.ts";
 
 test("buildPrompt should include single choice instruction", () => {
   const prompt = buildPrompt({
     title: "1+1=?",
     options: "A.1\nB.2\nC.3",
-    type: "single"
+    type: "single",
+    searchContext: undefined
   });
 
   assert.match(prompt, /单选题/);
@@ -33,5 +34,5 @@ test("validateAnswer should accept valid multiple answer", () => {
 test("validateAnswer should reject invalid judgement answer", () => {
   const result = validateAnswer("对", "judgement");
   assert.equal(result.ok, false);
-  assert.match(result.reason, /判断题答案必须/);
+  assert.match(result.reason ?? "", /判断题答案必须/);
 });

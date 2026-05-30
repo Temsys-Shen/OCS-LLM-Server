@@ -1,9 +1,9 @@
 import os from "node:os";
-import { logger } from "./logger.js";
+import { logger } from "./logger.ts";
 
-function getLocalIPv4Addresses() {
+function getLocalIPv4Addresses(): string[] {
   const interfaces = os.networkInterfaces();
-  const addresses = [];
+  const addresses: string[] = [];
 
   for (const items of Object.values(interfaces)) {
     for (const item of items ?? []) {
@@ -16,7 +16,24 @@ function getLocalIPv4Addresses() {
   return addresses;
 }
 
-export function createAnswererWrapper(url) {
+export interface AnswererWrapper {
+  name: string;
+  url: string;
+  method: "post";
+  contentType: "json";
+  type: "GM_xmlhttpRequest";
+  headers: {
+    "Content-Type": "application/json";
+  };
+  data: {
+    title: "${title}";
+    options: "${options}";
+    type: "${type}";
+  };
+  handler: string;
+}
+
+export function createAnswererWrapper(url: string): AnswererWrapper[] {
   return [
     {
       name: "本地LLM题库",
@@ -38,7 +55,10 @@ export function createAnswererWrapper(url) {
   ];
 }
 
-export function getStartupConfigs({ port }) {
+export function getStartupConfigs({ port }: { port: number }): {
+  localhostUrl: string;
+  lanUrls: string[];
+} {
   const lanIps = getLocalIPv4Addresses();
   const localhostUrl = `http://localhost:${port}/search`;
   const lanUrls = lanIps.map((ip) => `http://${ip}:${port}/search`);
@@ -49,7 +69,17 @@ export function getStartupConfigs({ port }) {
   };
 }
 
-export function printStartupSummary({ host, port, model, baseURL }) {
+export function printStartupSummary({
+  host,
+  port,
+  model,
+  baseURL
+}: {
+  host: string;
+  port: number;
+  model: string;
+  baseURL: string;
+}): void {
   const { localhostUrl, lanUrls } = getStartupConfigs({ port });
   const activeLanUrl = lanUrls[0];
 

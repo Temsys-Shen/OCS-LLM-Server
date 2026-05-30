@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateEnv } from "../src/env.js";
+import { validateEnv } from "../src/env.ts";
 
 test("validateEnv should apply defaults for host and port", () => {
   const env = validateEnv({

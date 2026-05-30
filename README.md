@@ -6,27 +6,29 @@
 
 当前版本特性：
 
-- 基于Node.js运行
+- 基于Node.js和TypeScript运行
 - 首次启动自动询问 `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL`
 - 首次启动自动选择搜索提供商，支持 `duckduckgo`、`exa`、`baidu`
 - 自动写入 `.env`
 - 提供 `/health`和 `/search`接口
 - 启动时自动输出可直接粘贴到OCS的题库配置
-- 终端实时输出搜题日志、答题结果和报错信息
+- 终端实时输出结构化搜题日志、答题结果和报错信息
 
 ## 目录说明
 
 ```text
 .
 ├── package.json
+├── tsconfig.json
+├── tsconfig.build.json
 ├── .env.example
 ├── src
-│   ├── server.js
-│   ├── llm.js
-│   └── ocs-config.js
+│   ├── server.ts
+│   ├── llm.ts
+│   └── ocs-config.ts
 └── test
-    ├── llm.test.js
-    └── server.test.js
+    ├── llm.ts
+    └── server.ts
 ```
 
 ## 环境要求
@@ -42,11 +44,20 @@
 npm install
 ```
 
+开发过程中可以使用：
+
+```bash
+npm run typecheck
+npm run build
+```
+
 ## 启动服务
 
 ```bash
 npm start
 ```
+
+`npm start`会直接执行`src/server.ts`。
 
 ### 首次启动会发生什么
 
@@ -168,16 +179,16 @@ BAIDU_SEARCH_API_KEY=your-baidu-search-api-key
 
 当OCS发起搜题请求时，你会看到类似输出：
 
-```text
-[收到请求] ip=127.0.0.1 method=POST type=single title="1+1=?" options="A.1 B.2 C.3"
-[答题成功] ip=127.0.0.1 type=single answer="B" durationMs=832
+```json
+{"level":30,"msg":"received search request","method":"POST","type":"single","title":"1+1=?","options":"A.1 B.2 C.3"}
+{"level":30,"msg":"question answered","type":"single","answer":"B","durationMs":832}
 ```
 
 如果请求参数错误或模型返回格式不符合要求，会看到：
 
-```text
-[请求失败] ip=127.0.0.1 method=POST path=/search reason=missing_title
-[答题失败] ip=127.0.0.1 type=multiple title="测试题" durationMs=1200 error="多选题答案必须是A#C#D这种格式，实际为: 答案是A、C"
+```json
+{"level":40,"msg":"invalid search request","method":"POST","path":"/search","error":"请求缺少title字段。"}
+{"level":50,"msg":"question answer failed","type":"multiple","title":"测试题","error":"多选题答案必须是A#C#D这种格式，实际为: 答案是A、C"}
 ```
 
 ## 如何停止服务
